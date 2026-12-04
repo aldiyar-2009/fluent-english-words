@@ -1,0 +1,17 @@
+EW.register('a1-02', [
+["here","hɪr","здесь, сюда","Come here.|Иди сюда.","I live here.|Я живу здесь.","over here — вот здесь; here you are — вот, держи",["вот|Here is my phone.|Вот мой телефон."]],
+["there","ðer","там, туда","There is a table in the room.|В комнате есть стол.","She is there.|Она там.","there is — есть, имеется; over there — вон там",["туда|I go there every day.|Я хожу туда каждый день."]],
+["in","ɪn","в (внутри)","I am in the room.|Я в комнате.","We live in a big city.|Мы живём в большом городе.","in the morning — утром; in the city — в городе",["через (о времени)|I will come in a week.|Я приду через неделю.","в (месяц, год, время суток)|I work in the evening.|Я работаю вечером."]],
+["on","ɑːn","на (поверхности)","The phone is on the table.|Телефон на столе.","Your food is on the table.|Твоя еда на столе.","on the table — на столе; on Monday — в понедельник",["в (день недели, дата)|I work on Monday.|Я работаю в понедельник.","включён|The phone is on.|Телефон включён."]],
+["at","æt","в, на, у (точка, место)","He is at work now.|Он сейчас на работе.","I am at school today.|Я сегодня в школе.","at home — дома; at night — ночью",["в (точное время)|Come at two.|Приходи в два."],"ət"],
+["near","nɪr","рядом, возле","I live near the school.|Я живу рядом со школой.","Is it near here?|Это недалеко отсюда?","near here — недалеко отсюда; near the house — возле дома"],
+["under","ˈʌndər","под","The phone is under the table.|Телефон под столом.","The water is under the table.|Вода под столом.","under the table — под столом; under water — под водой",["меньше, ниже (о количестве, возрасте)|He is under two.|Ему меньше двух лет."]],
+["to","tuː","к, в (направление)","I go to school.|Я хожу в школу.","Come to my house.|Приходи ко мне домой.","go to — идти в; want to — хотеть (сделать)",["частица перед глаголом (что делать?)|I want to go.|Я хочу пойти.","до|I work from morning to night.|Я работаю с утра до ночи."],"tə"],
+["from","frʌm","из, от","I am from Kazakhstan.|Я из Казахстана.","Where are you from?|Откуда ты?","from here — отсюда; from home — из дома",["с, от (начало)|I work from morning to night.|Я работаю с утра до ночи."],"frəm"],
+["where","wer","где, куда","Where is my phone?|Где мой телефон?","Where do you live?|Где ты живёшь?","where is — где находится; where to — куда",["куда|Where do you go after work?|Куда ты ходишь после работы?"]],
+["home","hoʊm","дом, домой","I am going home.|Я иду домой.","She is not at home.|Её нет дома.","at home — дома; go home — идти домой",["домой (без to)|Let's go home.|Пойдём домой."]],
+["room","ruːm","комната","This is my room.|Это моя комната.","The room is small.|Комната маленькая.","my room — моя комната; in the room — в комнате",["место, пространство|There is no room here.|Здесь нет места."]],
+["table","ˈteɪbl","стол","The food is on the table.|Еда на столе.","We need a big table.|Нам нужен большой стол.","on the table — на столе; at the table — за столом",["таблица|Read the table.|Прочитай таблицу."]],
+["city","ˈsɪti","город","I like this city.|Мне нравится этот город.","It is a big city.|Это большой город.","big city — большой город; in the city — в городе"],
+["school","skuːl","школа","The school is near my house.|Школа рядом с моим домом.","I go to school in the morning.|Утром я хожу в школу.","at school — в школе; go to school — ходить в школу",["занятия, учёба|I have no school today.|У меня сегодня нет занятий."]]
+]);
