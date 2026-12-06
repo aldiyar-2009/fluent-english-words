@@ -410,12 +410,13 @@
         '<button class="btn ghost" data-act="practice" data-id="' + id + '">Свободная тренировка</button><h2>Слова урока</h2>';
       words.forEach(function (w) {
         var b = box(w.id);
-        html += '<details class="word"><summary><span><i class="dot' + (b >= 4 ? ' done' : b ? ' on' : '') + '"></i><b>' + h(w.w) + '</b> <span class="ipa">/' + h(w.ipa) + '/</span></span><span class="muted">' + h(w.ru) + '</span></summary>' + wordBody(w) + '</details>';
+        html += '<details class="word"><summary><span><i class="dot' + (b >= 4 ? ' done' : b ? ' on' : '') + '"></i><b>' + h(w.w) + '</b> ' + (w.ipa ? '<span class="ipa">/' + h(w.ipa) + '/</span>' : '') + '</span><span class="muted">' + h(w.ru) + '</span></summary>' + wordBody(w) + '</details>';
       });
       app.innerHTML = html;
     }, function () { app.innerHTML = '<p>Не удалось загрузить урок.</p><a class="btn ghost" href="#home">Назад</a>'; });
   }
 
+  function ipaP(w) { return w.ipa ? '<p class="ipa">/' + h(w.ipa) + '/</p>' : ''; }
   function exHtml(en, ru) { return '<div class="flex">' + sayBtn(en) + '<div><p>' + h(en) + '</p><p class="ru">' + h(ru) + '</p></div></div>'; }
   function wordBody(w) {
     var more = w.senses.length ? '<div class="cols"><span class="muted">Другие значения:</span>' + w.senses.map(function (s) {
@@ -527,10 +528,10 @@
     session.t0 = Date.now(); session.answered = false; session.hinted = false;
     var w = it.w;
     if (it.t === 'intro') {
-      stage('Новое слово', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div><p class="ipa">/' + h(w.ipa) + '/</p><p class="prompt">' + h(w.ru) + '</p>' + wordBody(w) + '<button class="btn" data-act="next">Дальше</button>');
+      stage('Новое слово', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div>' + ipaP(w) + '<p class="prompt">' + h(w.ru) + '</p>' + wordBody(w) + '<button class="btn" data-act="next">Дальше</button>');
       speak(w.w);
     } else if (it.t === 'choice') {
-      stage('Выбери перевод', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div><p class="ipa">/' + h(w.ipa) + '/</p><div class="opts">' +
+      stage('Выбери перевод', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div>' + ipaP(w) + '<div class="opts">' +
         it.opts.map(function (o, i) { return '<button class="opt" data-opt="' + i + '"><kbd>' + (i + 1) + '</kbd>' + h(o) + '</button>'; }).join('') + '</div>');
       speak(w.w);
     } else if (it.t === 'rchoice') {
@@ -543,7 +544,7 @@
       stage('Услышь слово', '<div class="flex">' + sayBtn(w.w) + '<p class="muted">Послушай и напиши слово.</p></div>' + inputHtml('Слово…'));
       speak(w.w); focusInput();
     } else if (it.t === 'card') {
-      stage('Карточка', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div><p class="ipa">/' + h(w.ipa) + '/</p><p class="muted">Вспомни перевод и пример.</p><div id="back"><button class="btn" data-act="flip">Показать</button></div>');
+      stage('Карточка', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div>' + ipaP(w) + '<p class="muted">Вспомни перевод и пример.</p><div id="back"><button class="btn" data-act="flip">Показать</button></div>');
     } else if (it.t === 'build') {
       it.toks = shuffle(tokens(it.ex.en)); it.pick = [];
       stage('Собери фразу', '<p class="prompt">' + h(it.ex.ru) + '</p><div id="bz"></div><button class="btn" data-act="checkbuild">Проверить</button>');
