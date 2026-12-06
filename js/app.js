@@ -16,8 +16,9 @@
         lex[r[0].toLowerCase()] = r[2];
         return {
           id: id + ':' + r[0], w: r[0], ipa: r[1], ru: r[2],
-          ex: [r[3], r[4]].map(function (s) { var p = s.split('|'); return { en: p[0], ru: p[1], alts: p.slice(2) }; }),
-          cols: r[5].split('; ').map(function (s) { var p = s.split(' — '); return { en: p[0], ru: p[1] || '' }; }),
+          lite: !r[3],
+          ex: [r[3], r[4]].filter(Boolean).map(function (s) { var p = s.split('|'); return { en: p[0], ru: p[1], alts: p.slice(2) }; }),
+          cols: !r[5] ? [] : r[5].split('; ').map(function (s) { var p = s.split(' — '); return { en: p[0], ru: p[1] || '' }; }),
           senses: (r[6] || []).map(function (s) { var p = s.split('|'); return { ru: p[0], en: p[1], exru: p[2] }; }),
           weak: r[7] || ''
         };
@@ -310,18 +311,23 @@
   function sayBtn(text) { return canSpeak ? '<button class="say" data-say="' + h(text) + '" aria-label="Прослушать">🔊</button>' : ''; }
 
   /* ---------- загрузка уроков ---------- */
-  function loadLesson(id) {
-    return new Promise(function (ok, fail) {
-      if (EW.lessons[id]) return ok(EW.lessons[id]);
-      var meta = EW.index.filter(function (l) { return l.id === id; })[0];
-      if (!meta) return fail();
+  var files = {}; // один файл может содержать много уроков — грузим его один раз
+  function loadFile(f) {
+    if (!files[f]) files[f] = new Promise(function (ok, fail) {
       var s = document.createElement('script');
-      s.src = 'data/' + meta.file;
-      s.onload = function () { EW.lessons[id] ? ok(EW.lessons[id]) : fail(); };
-      s.onerror = fail;
+      s.src = 'data/' + f; s.onload = ok;
+      s.onerror = function () { delete files[f]; fail(); };
       document.head.appendChild(s);
     });
+    return files[f];
   }
+  function loadLesson(id) {
+    if (EW.lessons[id]) return Promise.resolve(EW.lessons[id]);
+    var meta = EW.index.filter(function (l) { return l.id === id; })[0];
+    if (!meta) return Promise.reject();
+    return loadFile(meta.file).then(function () { if (!EW.lessons[id]) throw 0; return EW.lessons[id]; });
+  }
+  function findByW(word) { for (var k in EW.lessons) { var f = EW.lessons[k].filter(function (x) { return x.w === word; })[0]; if (f) return f; } return null; }
   function findWord(id) { var l = EW.lessons[id.split(':')[0]] || []; return l.filter(function (w) { return w.id === id; })[0]; }
 
   /* ---------- экраны ---------- */
@@ -361,13 +367,18 @@
 
     html += '<h2>Уроки · ' + h(lv.id) + '</h2>';
     if (!info.lessons.length) html += '<p class="muted">Уроков этого уровня пока нет.</p>';
-    info.lessons.forEach(function (l) {
+    var firstOpen = 0; info.lessons.some(function (l, i) { firstOpen = i; return (c[l.id] || { s: 0 }).s < l.n; });
+    var limit = showAll[lv.id] ? info.lessons.length : Math.max(10, firstOpen + 6);
+    info.lessons.forEach(function (l, i) {
+      if (i >= limit) return;
       var started = (c[l.id] || { s: 0 }).s, done = (c[l.id] || { l: 0 }).l;
       html += '<a class="lesson" href="#lesson-' + l.id + '"><b>' + (done === l.n ? '✅ ' : '') + h(l.title) + '</b><small>' + h(l.desc) + ' · ' + started + ' из ' + l.n + '</small>' +
         '<div class="bar"><i style="width:' + Math.round(100 * started / l.n) + '%"></i></div></a>';
     });
+    if (limit < info.lessons.length) html += '<button class="btn ghost" data-act="all" data-lv="' + lv.id + '">Показать все уроки (' + info.lessons.length + ')</button>';
     app.innerHTML = html;
   }
+  var showAll = {};
 
   function statsView() {
     var c = counts(), got = ACH.filter(function (a) { return state.ach[a[0]]; }).length;
@@ -412,7 +423,7 @@
     }).join('') + '</div>' : '';
     var weak = w.weak ? '<div class="cols"><span class="muted">В быстрой речи без ударения:</span> <span class="ipa">/' + h(w.weak) + '/</span></div>' : '';
     return w.ex.map(function (e) { return '<div class="ex">' + exHtml(e.en, e.ru) + '</div>'; }).join('') + more + weak +
-      '<div class="cols"><span class="muted">Часто вместе:</span><br>' + w.cols.map(function (c) { return '<span><b>' + h(c.en) + '</b>' + (c.ru ? ' — ' + h(c.ru) : '') + '</span>'; }).join('') + '</div>';
+      (w.cols.length ? '<div class="cols"><span class="muted">Часто вместе:</span><br>' + w.cols.map(function (c) { return '<span><b>' + h(c.en) + '</b>' + (c.ru ? ' — ' + h(c.ru) : '') + '</span>'; }).join('') + '</div>' : '');
   }
 
   function prefs() {
@@ -431,15 +442,25 @@
 
   /* ---------- сессия ---------- */
   // типы заданий: intro, card, gap (вписать слово), build (собрать), col (сочетание), listen (диктант), type (перевод на скорость)
+  // у облегчённых слов нет примеров: задания с фразами заменяются заданиями на само слово
+  var LITE = { gap: 'rchoice', build: 'wtype', col: 'choice', listen: 'wlisten', type: 'wtype' };
   function item(t, w, n) {
-    var it = { t: t, w: w, ex: w.ex[n], tries: 0 };
+    if (!w.ex.length && LITE[t]) t = LITE[t];
+    var it = { t: t, w: w, ex: w.ex[n] || w.ex[0], tries: 0 };
     if (t === 'gap') {
       var m = new RegExp('(^|[^A-Za-z\'])(' + w.w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:es|s)?)(?![A-Za-z\'])', 'i').exec(it.ex.en);
       if (m) { it.gap = m[2]; it.gapped = it.ex.en.slice(0, m.index + m[1].length) + '_____' + it.ex.en.slice(m.index + m[0].length); } else it.t = 'type';
     }
     if (t === 'col') { var c = w.cols.filter(function (x) { return x.ru; }); if (c.length) it.col = pick(c); else it.t = 'type'; }
-    if (t === 'choice') { it.opts = choiceOpts(w, EW.lessons[w.id.split(':')[0]] || []); if (it.opts.length < 3) it.t = 'type'; }
+    var pool = EW.lessons[w.id.split(':')[0]] || [];
+    if (t === 'choice') { it.opts = choiceOpts(w, pool); it.ans = w.ru; if (it.opts.length < 3) it.t = w.lite ? 'wtype' : 'type'; }
+    if (t === 'rchoice') {
+      var seen = {}; seen[w.w] = 1;
+      it.opts = shuffle(shuffle(pool).filter(function (x) { if (seen[x.w]) return false; seen[x.w] = 1; return true; }).slice(0, 3).map(function (x) { return x.w; }).concat([w.w]));
+      it.ans = w.w; if (it.opts.length < 3) it.t = 'wtype';
+    }
     if (it.t === 'listen' && !canSpeak) it.t = 'type';
+    if (it.t === 'wlisten' && !canSpeak) it.t = 'wtype';
     return it;
   }
   function uniqRu(list) { var seen = {}; return list.filter(function (x) { if (seen[x.ru]) return false; seen[x.ru] = 1; return true; }); }
@@ -456,7 +477,9 @@
       var words = all.filter(function (w) { return !box(w.id); }).slice(0, NEW_PER_SESSION);
       if (!words.length) return lessonView(id);
       var q = words.map(function (w) { return item('intro', w, 0); });
-      [['choice', 0], ['gap', 0], ['build', 1], ['col', 0], ['listen', 0], ['type', 1]].forEach(function (r) {
+      var rounds = words.every(function (w) { return w.lite; }) ? [['choice', 0], ['rchoice', 0], ['wlisten', 0], ['wtype', 0]]
+        : [['choice', 0], ['gap', 0], ['build', 1], ['col', 0], ['listen', 0], ['type', 1]];
+      rounds.forEach(function (r) {
         q = q.concat(shuffle(words).map(function (w) { return item(r[0], w, r[1]); }));
       });
       start('learn', words, q, 'home');
@@ -510,6 +533,15 @@
       stage('Выбери перевод', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div><p class="ipa">/' + h(w.ipa) + '/</p><div class="opts">' +
         it.opts.map(function (o, i) { return '<button class="opt" data-opt="' + i + '"><kbd>' + (i + 1) + '</kbd>' + h(o) + '</button>'; }).join('') + '</div>');
       speak(w.w);
+    } else if (it.t === 'rchoice') {
+      stage('Выбери слово', '<p class="muted">Как по-английски:</p><p class="prompt">' + h(w.ru) + '</p><div class="opts">' +
+        it.opts.map(function (o, i) { return '<button class="opt" data-opt="' + i + '"><kbd>' + (i + 1) + '</kbd>' + h(o) + '</button>'; }).join('') + '</div>');
+    } else if (it.t === 'wtype') {
+      stage('Напиши слово', '<p class="muted">Как по-английски:</p><p class="prompt">' + h(w.ru) + '</p><p class="ipa">' + h(w.w.charAt(0) + w.w.slice(1).replace(/[A-Za-z]/g, '·')) + '</p>' + inputHtml('Слово…'));
+      focusInput();
+    } else if (it.t === 'wlisten') {
+      stage('Услышь слово', '<div class="flex">' + sayBtn(w.w) + '<p class="muted">Послушай и напиши слово.</p></div>' + inputHtml('Слово…'));
+      speak(w.w); focusInput();
     } else if (it.t === 'card') {
       stage('Карточка', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div><p class="ipa">/' + h(w.ipa) + '/</p><p class="muted">Вспомни перевод и пример.</p><div id="back"><button class="btn" data-act="flip">Показать</button></div>');
     } else if (it.t === 'build') {
@@ -564,13 +596,13 @@
     } else {
       html = '<div class="fb bad">Не совсем' + (res.marked ? '<small>Твой ответ: ' + res.marked + '</small>' : '') + '<small>Правильно: <b>' + h(right) + '</b></small></div>' +
         (why ? '<p class="muted small whyh">Почему:</p>' + why : '') +
-        (it.t === 'type' || it.t === 'col' ? '<button class="link" data-act="override">Мой вариант тоже верный</button>' : '');
+        (/^(type|col|wtype|wlisten)$/.test(it.t) ? '<button class="link" data-act="override">Мой вариант тоже верный</button>' : '');
     }
     it.ok = ok;
     fb.innerHTML = html + '<button class="btn" data-act="next">Дальше</button>';
     addXP(gain);
-    speak(it.t === 'col' ? it.col.en : it.t === 'choice' ? it.w.w : it.ex.en);
-    if (ok && !res.typo && !slow) { var s = session; auto = setTimeout(function () { if (session === s && s.queue[0] === it) next(); }, it.t === 'choice' ? 900 : 1500); }
+    speak(it.t === 'col' ? it.col.en : (/choice|^w/.test(it.t) || !it.ex) ? it.w.w : it.ex.en);
+    if (ok && !res.typo && !slow) { var s = session; auto = setTimeout(function () { if (session === s && s.queue[0] === it) next(); }, /choice/.test(it.t) ? 900 : 1500); }
     else { try { fb.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
   }
 
@@ -741,10 +773,11 @@
     var it = session && session.queue[0];
     if (t.dataset.pick && it && !session.answered) { it.pick.push(+t.dataset.pick); return drawBuild(); }
     if (t.dataset.unpick && it && !session.answered) { it.pick.splice(+t.dataset.unpick, 1); return drawBuild(); }
-    if (t.dataset.opt && it && it.t === 'choice' && !session.answered) {
-      var oi = +t.dataset.opt, okc = it.opts[oi] === it.w.ru;
-      app.querySelectorAll('[data-opt]').forEach(function (b) { var j = +b.dataset.opt; b.disabled = true; if (it.opts[j] === it.w.ru) b.classList.add('ok'); else if (j === oi) b.classList.add('bad'); });
-      return answer({ ok: okc, notes: okc ? [] : ['«' + it.w.w + '» — это «' + it.w.ru + '», а «' + it.opts[oi] + '» — другое слово.'] }, it.w.w + ' — ' + it.w.ru);
+    if (t.dataset.opt && it && it.opts && !session.answered) {
+      var oi = +t.dataset.opt, okc = it.opts[oi] === it.ans;
+      app.querySelectorAll('[data-opt]').forEach(function (b) { var j = +b.dataset.opt; b.disabled = true; if (it.opts[j] === it.ans) b.classList.add('ok'); else if (j === oi) b.classList.add('bad'); });
+      var wrongW = it.t === 'rchoice' ? (findByW(it.opts[oi]) || {}).ru : '';
+      return answer({ ok: okc, notes: okc ? [] : [it.t === 'rchoice' ? '«' + it.w.ru + '» — это «' + it.w.w + '»' + (wrongW ? ', а «' + it.opts[oi] + '» — это «' + wrongW + '».' : '.') : '«' + it.w.w + '» — это «' + it.w.ru + '», а «' + it.opts[oi] + '» — другое слово.'] }, it.w.w + ' — ' + it.w.ru);
     }
     var v;
     switch (t.dataset.act) {
@@ -756,7 +789,7 @@
       case 'game': return t.dataset.g === 'match' ? startMatch() : startBlitz();
       case 'leave': stopAll(); return route();
       case 'flip':
-        document.getElementById('back').innerHTML = '<p class="prompt">' + h(it.w.ru) + '</p><div class="ex">' + exHtml(it.ex.en, it.ex.ru) + '</div>' +
+        document.getElementById('back').innerHTML = '<p class="prompt">' + h(it.w.ru) + '</p>' + (it.ex ? '<div class="ex">' + exHtml(it.ex.en, it.ex.ru) + '</div>' : '') +
           '<div class="row"><button class="btn ghost" data-act="forgot">Не помню</button><button class="btn" data-act="knew">Помню</button></div>';
         return speak(it.w.w);
       case 'forgot': it.ok = false; session.combo = 0; return next();
@@ -765,8 +798,13 @@
         session.hinted = true;
         document.getElementById('hint').textContent = it.ex.en.split(' ').map(function (w) { return w.charAt(0) + w.slice(1).replace(/[A-Za-z]/g, '·'); }).join(' ');
         return focusInput();
+      case 'all': showAll[t.dataset.lv] = 1; return home();
       case 'check':
         v = document.getElementById('ans').value; if (!v.trim()) return;
+        if (it.t === 'wtype' || it.t === 'wlisten') {
+          var u = norm(v), e2 = norm(it.w.w), okw = u === e2, typo = !okw && e2.length >= 4 && lev(u, e2)[u.length][e2.length] <= (e2.length >= 8 ? 2 : 1);
+          return answer({ ok: okw || typo, typo: typo, notes: typo ? ['Опечатка: правильно «' + it.w.w + '».'] : okw ? [] : (EW.lex[u] ? ['«' + v.trim() + '» — это «' + EW.lex[u] + '».'] : []), marked: okw ? '' : h(v) }, it.w.w + ' — ' + it.w.ru);
+        }
         if (it.t === 'gap') {
           var okg = norm(v) === norm(it.gap);
           return answer({ ok: okg, notes: okg ? [] : ['Здесь нужно «' + it.gap + '» — ' + it.w.ru + '.'], marked: okg ? '' : h(v) }, it.ex.en);
@@ -822,6 +860,7 @@
     app = document.getElementById('app'); route();
     setTimeout(checkAch, 600);
     // словарь для объяснений: тихо подгружаем уроки по одному
-    EW.index.reduce(function (p, l) { return p.then(function () { return loadLesson(l.id).catch(function () {}); }); }, Promise.resolve());
+    var uniq = []; EW.index.forEach(function (l) { if (uniq.indexOf(l.file) < 0) uniq.push(l.file); });
+    uniq.reduce(function (p, f) { return p.then(function () { return loadFile(f).catch(function () {}); }); }, Promise.resolve());
   });
 })();
