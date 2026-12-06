@@ -1,0 +1,18 @@
+/* B2 · Фразовые глаголы */
+EW.register('b2-02', [
+["figure out","ˈfɪɡjər aʊt","разобраться, понять","I need to figure out this problem.|Мне нужно разобраться с этой проблемой.","Did you figure it out?|Ты разобрался?","figure out how — понять, как; figure out why — выяснить, почему"],
+["come up with","kʌm ʌp wɪð","придумать","We need to come up with a plan.|Нам нужно придумать план.","She came up with a great idea.|Она придумала отличную идею.","come up with an idea — придумать идею; come up with a solution — найти решение"],
+["put off","pʊt ɔːf","откладывать","Don't put off your work.|Не откладывай работу.","We put off the meeting.|Мы перенесли встречу.","put off until — отложить до; keep putting off — всё время откладывать"],
+["look forward to","lʊk ˈfɔːrwərd tuː","с нетерпением ждать","I look forward to the weekend.|Жду не дождусь выходных.","We look forward to seeing you.|Ждём встречи с вами.","look forward to hearing — ждать ответа; really look forward to — очень ждать"],
+["get along with","ɡet əˈlɔːŋ wɪð","ладить с","I get along with my brother.|Я лажу с братом.","Do you get along with your boss?|Ты ладишь с начальником?","get along well — хорошо ладить; easy to get along with — уживчивый"],
+["give up","ɡɪv ʌp","сдаваться; бросать","Don't give up!|Не сдавайся!","He gave up smoking.|Он бросил курить.","give up smoking — бросить курить; never give up — никогда не сдаваться"],
+["run out of","rʌn aʊt əv","закончиться (о запасе)","We always run out of time.|Нам всегда не хватает времени.","We ran out of milk.|У нас закончилось молоко.","run out of money — остаться без денег; run out of time — не успеть"],
+["turn down","tɜːrn daʊn","отказывать; убавлять","Why did you turn down the offer?|Почему ты отказался от предложения?","Turn down the music, please.|Сделай музыку потише, пожалуйста.","turn down an offer — отклонить предложение; turn down the volume — убавить громкость"],
+["bring up","brɪŋ ʌp","поднимать (тему); воспитывать","Don't bring up this topic again.|Не поднимай эту тему снова.","She was brought up by her grandmother.|Её воспитала бабушка.","bring up a question — поднять вопрос; bring up children — воспитывать детей"],
+["carry on","ˈkæri ɑːn","продолжать","Carry on, please.|Продолжай, пожалуйста.","We carried on working.|Мы продолжили работать.","carry on with — продолжать (что-то); carry on doing — продолжать делать"],
+["deal with","diːl wɪð","разбираться с, иметь дело с","I will deal with this problem.|Я разберусь с этой проблемой.","She knows how to deal with people.|Она умеет обращаться с людьми.","deal with a problem — решить проблему; hard to deal with — трудный (о человеке)"],
+["point out","pɔɪnt aʊt","указать, отметить","I want to point out a mistake.|Хочу указать на ошибку.","He pointed out that it was late.|Он заметил, что уже поздно.","point out a problem — указать на проблему; as I pointed out — как я уже отмечал"],
+["set up","set ʌp","основать; настроить","They want to set up a company.|Они хотят основать компанию.","Can you set up my new phone?|Можешь настроить мой новый телефон?","set up a business — открыть бизнес; set up a meeting — организовать встречу"],
+["take over","teɪk ˈoʊvər","взять на себя; поглотить","Can you take over my shift?|Можешь подменить меня на смене?","A big company took over the firm.|Крупная компания поглотила фирму.","take over a company — поглотить компанию; take over from — сменить кого-то"],
+["end up","end ʌp","в итоге оказаться","If you don't hurry, you will end up late.|Если не поторопишься, в итоге опоздаешь.","We ended up at a small cafe.|В итоге мы оказались в маленьком кафе.","end up doing — в итоге сделать; end up in — оказаться в"]
+]);

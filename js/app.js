@@ -6,10 +6,10 @@
   var DAY = 864e5;
   var INTERVALS = [0, 1, 3, 7, 16, 35, 90];
   var NEW_PER_SESSION = 5;
-  var app, session = null, timer = null, auto = null, voices = [];
+  var app, session = null, game = null, timer = null, auto = null, voices = [];
 
   var EW = window.EW = {
-    index: [], lessons: {}, lex: {},
+    index: [], levels: [], lessons: {}, lex: {},
     register: function (id, rows) {
       var lex = this.lex;
       this.lessons[id] = rows.map(function (r) {
@@ -26,8 +26,25 @@
   };
 
   /* ---------- хранение ---------- */
-  var state = { words: {}, streak: { last: '', n: 0 }, rate: 0.9 };
-  try { var saved = JSON.parse(localStorage.getItem(LS) || 'null'); if (saved && saved.words) state = saved; } catch (e) {}
+  // всё хранится в localStorage этого браузера; старый прогресс дополняется новыми полями
+  function fix(s) {
+    s = s && typeof s === 'object' ? s : {};
+    s.words = s.words || {};
+    s.streak = s.streak || { last: '', n: 0 };
+    if (s.rate == null) s.rate = 0.9;
+    s.xp = s.xp || 0;
+    s.daily = s.daily || { day: '', xp: 0 };
+    s.goal = s.goal || 50;
+    s.best = s.best || {};
+    s.ach = s.ach || {};
+    s.stats = s.stats || {};
+    s.stats.combo = s.stats.combo || 0; s.stats.games = s.stats.games || 0; s.stats.goals = s.stats.goals || 0;
+    s.lvl = s.lvl || 'A1';
+    if (s.sound == null) s.sound = true;
+    return s;
+  }
+  var state = fix(null);
+  try { var saved = JSON.parse(localStorage.getItem(LS) || 'null'); if (saved && saved.words) state = fix(saved); } catch (e) {}
   function save() { try { localStorage.setItem(LS, JSON.stringify(state)); } catch (e) {} }
   function box(id) { return (state.words[id] || {}).b || 0; }
   function dayStart(t) { var d = new Date(t || Date.now()); d.setHours(0, 0, 0, 0); return d.getTime(); }
@@ -40,6 +57,107 @@
   function shuffle(a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
   function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
   function tokens(s) { return s.replace(/[.,!?]/g, '').split(' ').map(function (w, i) { return i === 0 && w !== 'I' && !/^I'/.test(w) && !EW.lex[w] ? w.charAt(0).toLowerCase() + w.slice(1) : w; }); }
+
+  /* ---------- очки, цель дня, награды ---------- */
+  function todayXP() { return state.daily.day === dayKey(Date.now()) ? state.daily.xp : 0; }
+  function addXP(n) {
+    if (!n) return;
+    var d = dayKey(Date.now());
+    if (state.daily.day !== d) state.daily = { day: d, xp: 0 };
+    var before = state.daily.xp;
+    state.xp += n; state.daily.xp += n;
+    if (session) session.xp = (session.xp || 0) + n;
+    if (before < state.goal && state.daily.xp >= state.goal) {
+      state.stats.goals++;
+      toast('🎯 <b>Цель дня выполнена!</b> ' + state.goal + ' XP за сегодня');
+      confetti();
+    }
+    save(); checkAch();
+  }
+  function markActive() {
+    var today = dayKey(Date.now());
+    if (state.streak.last !== today) {
+      state.streak.n = state.streak.last === dayKey(Date.now() - DAY) ? state.streak.n + 1 : 1;
+      state.streak.last = today;
+    }
+  }
+  function counts() { // сколько слов начато и закреплено в каждом уроке
+    var m = {};
+    Object.keys(state.words).forEach(function (id) {
+      var p = id.split(':')[0]; m[p] = m[p] || { s: 0, l: 0 };
+      m[p].s++; if (state.words[id].b >= 4) m[p].l++;
+    });
+    return m;
+  }
+  function levelInfo(lv, c) {
+    var ls = EW.index.filter(function (l) { return l.level === lv; }), r = { total: 0, s: 0, l: 0, lessons: ls };
+    ls.forEach(function (l) { r.total += l.n; if (c[l.id]) { r.s += c[l.id].s; r.l += c[l.id].l; } });
+    return r;
+  }
+  function inLevel(lv) { var p = lv.toLowerCase() + '-'; return Object.keys(state.words).some(function (id) { return id.indexOf(p) === 0; }); }
+  var ACH = [
+    ['first', '🌱', 'Первые шаги', 'Начни учить первое слово', function () { return Object.keys(state.words).length >= 1; }],
+    ['w50', '📚', 'Полсотни', '50 слов в работе', function () { return Object.keys(state.words).length >= 50; }],
+    ['w150', '🧠', 'Большой словарь', '150 слов в работе', function () { return Object.keys(state.words).length >= 150; }],
+    ['l25', '💎', 'Крепкая память', '25 слов закреплено надолго', function () { var n = 0, k; for (k in state.words) if (state.words[k].b >= 4) n++; return n >= 25; }],
+    ['s3', '🔥', 'Разгон', '3 дня подряд', function () { return state.streak.n >= 3; }],
+    ['s7', '🚀', 'Неделя', '7 дней подряд', function () { return state.streak.n >= 7; }],
+    ['c10', '⚡', 'Комбо ×10', '10 верных ответов подряд', function () { return state.stats.combo >= 10; }],
+    ['goal', '🎯', 'Цель дня', 'Выполни дневную цель', function () { return state.stats.goals >= 1; }],
+    ['xp500', '⭐', '500 XP', 'Набери 500 очков', function () { return state.xp >= 500; }],
+    ['xp2000', '🌟', '2000 XP', 'Набери 2000 очков', function () { return state.xp >= 2000; }],
+    ['match', '🧩', 'Быстрые пары', 'Собери все пары быстрее 30 секунд', function () { return state.best.match > 0 && state.best.match < 30; }],
+    ['blitz', '🏹', 'Снайпер', '15 очков в блице', function () { return (state.best.blitz || 0) >= 15; }],
+    ['A2', '🎓', 'Уровень A2', 'Начни слова уровня A2', function () { return inLevel('A2'); }],
+    ['B1', '🎓', 'Уровень B1', 'Начни слова уровня B1', function () { return inLevel('B1'); }],
+    ['B2', '🎓', 'Уровень B2', 'Начни слова уровня B2', function () { return inLevel('B2'); }],
+    ['C1', '🏅', 'Уровень C1', 'Начни слова уровня C1', function () { return inLevel('C1'); }],
+    ['C2', '👑', 'Уровень C2', 'Начни слова уровня C2', function () { return inLevel('C2'); }]
+  ];
+  function checkAch() {
+    ACH.forEach(function (a) {
+      if (!state.ach[a[0]] && a[4]()) { state.ach[a[0]] = Date.now(); toast(a[1] + ' <b>Новая награда:</b> ' + h(a[2])); confetti(); }
+    });
+    save();
+  }
+
+  /* ---------- эффекты: всплывашки, конфетти, звук ---------- */
+  var quiet = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function toast(html) {
+    var box = document.getElementById('toasts');
+    if (!box) { box = document.createElement('div'); box.id = 'toasts'; box.className = 'toasts'; document.body.appendChild(box); }
+    var t = document.createElement('div'); t.className = 'toast'; t.innerHTML = html; box.appendChild(t);
+    setTimeout(function () { t.classList.add('out'); }, 3000);
+    setTimeout(function () { t.remove(); }, 3500);
+  }
+  var confettiOn = false;
+  function confetti() {
+    if (quiet || confettiOn) return;
+    confettiOn = true;
+    var c = document.createElement('canvas'), x = c.getContext('2d'), W = c.width = innerWidth, H = c.height = innerHeight, t0 = performance.now();
+    c.className = 'confetti'; document.body.appendChild(c);
+    var colors = ['#1f5f4a', '#5fc79f', '#e6b45a', '#f08478', '#6c8cff', '#c77dff'];
+    var ps = []; for (var i = 0; i < 140; i++) ps.push({ x: W / 2 + (Math.random() - .5) * W * .3, y: H * .35, vx: (Math.random() - .5) * 14, vy: -Math.random() * 14 - 4, r: Math.random() * 6 + 4, a: Math.random() * 6, va: (Math.random() - .5) * .3, c: pick(colors) });
+    (function frame(now) {
+      x.clearRect(0, 0, W, H);
+      ps.forEach(function (p) { p.vy += .35; p.vx *= .99; p.x += p.vx; p.y += p.vy; p.a += p.va; x.save(); x.translate(p.x, p.y); x.rotate(p.a); x.fillStyle = p.c; x.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); x.restore(); });
+      if (now - t0 < 2200) requestAnimationFrame(frame); else { c.remove(); confettiOn = false; }
+    })(t0);
+  }
+  var actx = null;
+  function beep(kind) {
+    if (!state.sound) return;
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      var notes = kind === 'ok' ? [660, 880] : kind === 'meh' ? [520] : kind === 'win' ? [523, 659, 784, 1047] : [220, 160];
+      notes.forEach(function (f, i) {
+        var o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime + i * .09;
+        o.type = kind === 'bad' ? 'square' : 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(kind === 'bad' ? .05 : .12, t + .01); g.gain.exponentialRampToValueAtTime(0.0001, t + .16);
+        o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + .18);
+      });
+    } catch (e) {}
+  }
 
   /* ---------- проверка ответов ---------- */
   var CONTR = { "i'm": 'i am', "you're": 'you are', "he's": 'he is', "she's": 'she is', "it's": 'it is', "we're": 'we are', "they're": 'they are', "that's": 'that is', "what's": 'what is', "where's": 'where is', "who's": 'who is', "there's": 'there is', "don't": 'do not', "doesn't": 'does not', "didn't": 'did not', "isn't": 'is not', "aren't": 'are not', "wasn't": 'was not', "weren't": 'were not', "can't": 'can not', 'cannot': 'can not', "couldn't": 'could not', "won't": 'will not', "i'll": 'i will', "you'll": 'you will', "we'll": 'we will', "he'll": 'he will', "she'll": 'she will', "let's": 'let us', "i've": 'i have', "i'd": 'i would',
@@ -205,29 +323,68 @@
     });
   }
   function findWord(id) { var l = EW.lessons[id.split(':')[0]] || []; return l.filter(function (w) { return w.id === id; })[0]; }
-  function startedIn(l) { return Object.keys(state.words).filter(function (id) { return id.indexOf(l.id + ':') === 0; }).length; }
 
   /* ---------- экраны ---------- */
+  function curLevel() { return EW.levels.filter(function (l) { return l.id === state.lvl; })[0] || EW.levels[0] || { id: 'A1', name: '', desc: '' }; }
+  function streakAlive() { return state.streak.last === dayKey(Date.now()) || state.streak.last === dayKey(Date.now() - DAY); }
   function home() {
-    var ids = Object.keys(state.words);
+    var ids = Object.keys(state.words), c = counts(), lv = curLevel();
     var learned = ids.filter(function (id) { return state.words[id].b >= 4; }).length;
     var due = dueIds().length;
-    var nextL = EW.index.filter(function (l) { return startedIn(l) < l.n; })[0];
-    var main = due ? '<button class="btn" data-act="review">Повторить слова: ' + Math.min(due, 20) + '</button>'
-      : nextL ? '<button class="btn" data-act="learn" data-id="' + nextL.id + '">Продолжить: ' + h(nextL.title) + '</button>'
+    var info = levelInfo(lv.id, c);
+    var nextL = info.lessons.filter(function (l) { return (c[l.id] || { s: 0 }).s < l.n; })[0] ||
+      EW.index.filter(function (l) { return (c[l.id] || { s: 0 }).s < l.n; })[0];
+    var main = due ? '<button class="btn" data-act="review">🔁 Повторить слова: ' + Math.min(due, 20) + '</button>'
+      : nextL ? '<button class="btn" data-act="learn" data-id="' + nextL.id + '">▶ Продолжить: ' + h(nextL.level + ' · ' + nextL.title) + '</button>'
       : '<button class="btn" disabled>На сегодня всё</button>';
-    var second = due && nextL ? '<button class="btn ghost" data-act="learn" data-id="' + nextL.id + '">Новые слова: ' + h(nextL.title) + '</button>' : '';
+    var second = due && nextL ? '<button class="btn ghost" data-act="learn" data-id="' + nextL.id + '">Новые слова: ' + h(nextL.level + ' · ' + nextL.title) + '</button>' : '';
+    var tx = todayXP(), gp = Math.min(100, Math.round(100 * tx / state.goal));
     var html = '<h1>Английский до автоматизма</h1>' +
-      '<div class="stats"><div class="stat"><b>' + ids.length + '</b><span>слов в работе</span></div>' +
-      '<div class="stat"><b>' + learned + '</b><span>закреплено</span></div>' +
-      '<div class="stat"><b>' + (state.streak.n || 0) + '</b><span>дней подряд</span></div></div>' + main + second;
-    var level = '';
-    EW.index.forEach(function (l) {
-      if (l.level !== level) { level = l.level; html += '<h2>' + h(level) + '</h2>'; }
-      var started = startedIn(l);
-      html += '<a class="lesson" href="#lesson-' + l.id + '"><b>' + h(l.title) + '</b><small>' + h(l.desc) + ' · ' + started + ' из ' + l.n + '</small>' +
+      '<div class="stats four"><div class="stat"><b>' + state.xp + '</b><span>⭐ всего XP</span></div>' +
+      '<div class="stat"><b>' + (streakAlive() ? state.streak.n || 0 : 0) + '</b><span>🔥 дней подряд</span></div>' +
+      '<div class="stat"><b>' + ids.length + '</b><span>слов в работе</span></div>' +
+      '<div class="stat"><b>' + learned + '</b><span>закреплено</span></div></div>' +
+      '<div class="goal"><div class="flex sb"><b>' + (gp >= 100 ? '✅ Цель дня выполнена' : '🎯 Цель дня') + '</b><span class="muted small">' + tx + ' / ' + state.goal + ' XP</span></div>' +
+      '<div class="bar"><i style="width:' + gp + '%"></i></div></div>' + main + second;
+
+    html += '<h2>Уровень</h2><div class="tabs">' + EW.levels.map(function (l) {
+      var i = levelInfo(l.id, c), p = i.total ? Math.round(100 * i.s / i.total) : 0;
+      return '<button class="tab' + (l.id === lv.id ? ' on' : '') + '" data-lvl="' + l.id + '"><b>' + l.id + '</b><small>' + p + '%</small></button>';
+    }).join('') + '</div>';
+    html += '<div class="lvlhead"><div><b>' + h(lv.id + ' — ' + lv.name) + '</b><p class="muted small">' + h(lv.desc) + '</p></div>' +
+      '<span class="muted small">' + info.s + ' из ' + info.total + ' слов<br>' + info.l + ' закреплено</span></div>' +
+      '<div class="bar"><i style="width:' + (info.total ? Math.round(100 * info.s / info.total) : 0) + '%"></i></div>';
+
+    html += '<h2>Игры · ' + h(lv.id) + '</h2><div class="games">' +
+      '<a class="game" href="#game-match"><span class="ico">🧩</span><b>Найди пару</b><small>Соедини слово и перевод на время' + (state.best.match ? ' · рекорд ' + state.best.match + ' c' : '') + '</small></a>' +
+      '<a class="game" href="#game-blitz"><span class="ico">⚡</span><b>Блиц 60 секунд</b><small>Сколько переводов успеешь' + (state.best.blitz ? ' · рекорд ' + state.best.blitz : '') + '</small></a></div>';
+
+    html += '<h2>Уроки · ' + h(lv.id) + '</h2>';
+    if (!info.lessons.length) html += '<p class="muted">Уроков этого уровня пока нет.</p>';
+    info.lessons.forEach(function (l) {
+      var started = (c[l.id] || { s: 0 }).s, done = (c[l.id] || { l: 0 }).l;
+      html += '<a class="lesson" href="#lesson-' + l.id + '"><b>' + (done === l.n ? '✅ ' : '') + h(l.title) + '</b><small>' + h(l.desc) + ' · ' + started + ' из ' + l.n + '</small>' +
         '<div class="bar"><i style="width:' + Math.round(100 * started / l.n) + '%"></i></div></a>';
     });
+    app.innerHTML = html;
+  }
+
+  function statsView() {
+    var c = counts(), got = ACH.filter(function (a) { return state.ach[a[0]]; }).length;
+    var html = '<h1>Прогресс и награды</h1>' +
+      '<div class="stats four"><div class="stat"><b>' + state.xp + '</b><span>⭐ всего XP</span></div>' +
+      '<div class="stat"><b>' + (streakAlive() ? state.streak.n || 0 : 0) + '</b><span>🔥 дней подряд</span></div>' +
+      '<div class="stat"><b>' + state.stats.combo + '</b><span>⚡ лучшее комбо</span></div>' +
+      '<div class="stat"><b>' + state.stats.games + '</b><span>🎮 игр сыграно</span></div></div><h2>По уровням</h2>';
+    EW.levels.forEach(function (l) {
+      var i = levelInfo(l.id, c);
+      html += '<button class="lvlrow" data-lvl="' + l.id + '" data-go="1"><div class="flex sb"><b>' + h(l.id + ' — ' + l.name) + '</b><span class="muted small">' + i.s + ' / ' + i.total + ' · закреплено ' + i.l + '</span></div>' +
+        '<div class="bar"><i style="width:' + (i.total ? Math.round(100 * i.s / i.total) : 0) + '%"></i></div></button>';
+    });
+    html += '<h2>Награды · ' + got + ' из ' + ACH.length + '</h2><div class="ach">' + ACH.map(function (a) {
+      return '<div class="badge' + (state.ach[a[0]] ? '' : ' locked') + '"><span>' + a[1] + '</span><b>' + h(a[2]) + '</b><small>' + h(a[3]) + '</small></div>';
+    }).join('') + '</div>' +
+      '<h2>Рекорды</h2><p>🧩 Найди пару: <b>' + (state.best.match ? state.best.match + ' c' : '—') + '</b> &nbsp; ⚡ Блиц: <b>' + (state.best.blitz || '—') + '</b></p>';
     app.innerHTML = html;
   }
 
@@ -236,7 +393,8 @@
     loadLesson(id).then(function (words) {
       var meta = EW.index.filter(function (l) { return l.id === id; })[0];
       var fresh = words.filter(function (w) { return !box(w.id); }).length;
-      var html = '<p class="small"><a href="#home">← Все уроки</a></p><h1>' + h(meta.title) + '</h1><p class="muted">' + h(meta.desc) + '</p>' +
+      if (state.lvl !== meta.level) { state.lvl = meta.level; save(); }
+      var html = '<p class="small"><a href="#home">← Все уроки</a></p><span class="pill">' + h(meta.level) + '</span><h1>' + h(meta.title) + '</h1><p class="muted">' + h(meta.desc) + '</p>' +
         (fresh ? '<button class="btn" data-act="learn" data-id="' + id + '">Учить новые слова (' + Math.min(fresh, NEW_PER_SESSION) + ')</button>' : '<p class="fb ok">Все слова урока в работе. Они придут на повторение по графику.</p>') +
         '<button class="btn ghost" data-act="practice" data-id="' + id + '">Свободная тренировка</button><h2>Слова урока</h2>';
       words.forEach(function (w) {
@@ -261,6 +419,10 @@
     app.innerHTML = '<h1>Настройки</h1><label>Скорость озвучки: <span id="rv">' + state.rate + '</span></label>' +
       '<input type="range" id="rate" min="0.5" max="1.2" step="0.1" value="' + state.rate + '">' +
       '<button class="btn ghost" data-say="How are you today?">Проверить голос</button>' +
+      '<label>Цель дня</label><select id="goal" class="ans">' + [20, 50, 100, 200].map(function (g) {
+        return '<option value="' + g + '"' + (state.goal === g ? ' selected' : '') + '>' + g + ' XP — ' + { 20: 'спокойно', 50: 'обычно', 100: 'серьёзно', 200: 'интенсив' }[g] + '</option>';
+      }).join('') + '</select>' +
+      '<label class="check"><input type="checkbox" id="sound"' + (state.sound ? ' checked' : '') + '> Звуки верных и неверных ответов</label>' +
       '<h2>Перенос прогресса</h2><p class="muted small">Прогресс хранится в этом браузере. Скопируй текст ниже, чтобы перенести его на другое устройство, или вставь сюда сохранённый.</p>' +
       '<textarea id="dump" rows="5">' + h(JSON.stringify(state)) + '</textarea>' +
       '<button class="btn ghost" data-act="import">Загрузить из поля</button>' +
@@ -276,11 +438,17 @@
       if (m) { it.gap = m[2]; it.gapped = it.ex.en.slice(0, m.index + m[1].length) + '_____' + it.ex.en.slice(m.index + m[0].length); } else it.t = 'type';
     }
     if (t === 'col') { var c = w.cols.filter(function (x) { return x.ru; }); if (c.length) it.col = pick(c); else it.t = 'type'; }
+    if (t === 'choice') { it.opts = choiceOpts(w, EW.lessons[w.id.split(':')[0]] || []); if (it.opts.length < 3) it.t = 'type'; }
     if (it.t === 'listen' && !canSpeak) it.t = 'type';
     return it;
   }
+  function uniqRu(list) { var seen = {}; return list.filter(function (x) { if (seen[x.ru]) return false; seen[x.ru] = 1; return true; }); }
+  function choiceOpts(w, pool) {
+    var others = shuffle(uniqRu(pool.filter(function (x) { return x.ru !== w.ru; }))).slice(0, 3).map(function (x) { return x.ru; });
+    return shuffle(others.concat([w.ru]));
+  }
   function start(kind, words, queue, back) {
-    session = { kind: kind, words: words, queue: queue, total: queue.length, done: 0, errs: {}, slow: {}, back: back };
+    session = { kind: kind, words: words, queue: queue, total: queue.length, done: 0, errs: {}, slow: {}, back: back, combo: 0, xp: 0 };
     step();
   }
   function startLearn(id) {
@@ -288,7 +456,7 @@
       var words = all.filter(function (w) { return !box(w.id); }).slice(0, NEW_PER_SESSION);
       if (!words.length) return lessonView(id);
       var q = words.map(function (w) { return item('intro', w, 0); });
-      [['gap', 0], ['build', 1], ['col', 0], ['listen', 0], ['type', 1]].forEach(function (r) {
+      [['choice', 0], ['gap', 0], ['build', 1], ['col', 0], ['listen', 0], ['type', 1]].forEach(function (r) {
         q = q.concat(shuffle(words).map(function (w) { return item(r[0], w, r[1]); }));
       });
       start('learn', words, q, 'home');
@@ -296,7 +464,7 @@
   }
   function startPractice(id) {
     loadLesson(id).then(function (all) {
-      var types = ['type', 'gap', 'col', 'listen', 'build', 'card'];
+      var types = ['choice', 'type', 'gap', 'col', 'listen', 'build', 'card'];
       var words = shuffle(all).slice(0, 12);
       start('practice', words, words.map(function (w, i) { return item(types[i % types.length], w, i % 2); }), 'lesson-' + id);
     });
@@ -308,7 +476,7 @@
       var words = ids.map(findWord).filter(Boolean);
       if (!words.length) return home();
       var q = shuffle(words).map(function (w) {
-        var b = box(w.id), t = b <= 1 ? pick(['build', 'gap']) : b === 2 ? pick(['col', 'listen', 'type']) : 'type';
+        var b = box(w.id), t = b <= 1 ? pick(['build', 'gap', 'choice']) : b === 2 ? pick(['col', 'listen', 'type']) : 'type';
         var it = item(t, w, Math.random() < 0.5 ? 0 : 1);
         if (b >= 3 && w.senses.length && Math.random() < 0.35) { var s = pick(w.senses); it.t = 'type'; it.ex = { en: s.en, ru: s.exru, alts: [] }; it.sense = s.ru; }
         return it;
@@ -319,7 +487,7 @@
 
   function stage(kind, body, extra) {
     var pct = Math.round(100 * session.done / session.total);
-    app.innerHTML = '<div class="bar"><i style="width:' + pct + '%"></i></div><div class="stage"><div class="kind"><span>' + kind + '</span><span id="clock">' + (extra || '') + '</span></div>' + body + '<div id="fb"></div></div>' +
+    app.innerHTML = '<div class="sbar"><div class="bar"><i style="width:' + pct + '%"></i></div><span class="combo' + (session.combo >= 2 ? '' : ' hide') + '" id="combo">🔥 ×' + session.combo + '</span></div><div class="stage"><div class="kind"><span>' + kind + '</span><span id="clock">' + (extra || '') + '</span></div>' + body + '<div id="fb"></div></div>' +
       '<button class="link" data-act="quit">Закончить</button>';
     window.scrollTo(0, 0);
   }
@@ -337,6 +505,10 @@
     var w = it.w;
     if (it.t === 'intro') {
       stage('Новое слово', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div><p class="ipa">/' + h(w.ipa) + '/</p><p class="prompt">' + h(w.ru) + '</p>' + wordBody(w) + '<button class="btn" data-act="next">Дальше</button>');
+      speak(w.w);
+    } else if (it.t === 'choice') {
+      stage('Выбери перевод', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div><p class="ipa">/' + h(w.ipa) + '/</p><div class="opts">' +
+        it.opts.map(function (o, i) { return '<button class="opt" data-opt="' + i + '"><kbd>' + (i + 1) + '</kbd>' + h(o) + '</button>'; }).join('') + '</div>');
       speak(w.w);
     } else if (it.t === 'card') {
       stage('Карточка', '<div class="flex"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div><p class="ipa">/' + h(w.ipa) + '/</p><p class="muted">Вспомни перевод и пример.</p><div id="back"><button class="btn" data-act="flip">Показать</button></div>');
@@ -375,10 +547,20 @@
     var fb = document.getElementById('fb'), html;
     app.querySelectorAll('[data-act="check"],[data-act="checkbuild"],[data-act="hint"]').forEach(function (b) { b.disabled = true; });
     var why = res.notes && res.notes.length ? '<ul class="why">' + res.notes.map(function (n) { return '<li>' + h(n) + '</li>'; }).join('') + '</ul>' : '';
+    var gain = 0;
+    if (ok) {
+      session.combo++;
+      if (session.combo > state.stats.combo) state.stats.combo = session.combo;
+      gain = (res.typo || slow ? 5 : it.t === 'type' ? 15 : 10) + Math.min(session.combo - 1, 5) * 2;
+      beep(res.typo || slow ? 'meh' : 'ok');
+    } else { session.combo = 0; beep('bad'); }
+    var cb = document.getElementById('combo');
+    if (cb) { cb.textContent = '🔥 ×' + session.combo; cb.classList.toggle('hide', session.combo < 2); }
+    var badge = gain ? '<span class="xp">+' + gain + ' XP</span>' + (session.combo >= 3 ? '<span class="combo">🔥 ×' + session.combo + '</span>' : '') : '';
     if (ok) {
       if (slow) session.slow[it.w.id] = 1;
       var head = res.typo ? 'Верно, но с опечаткой' : slow ? (session.hinted ? 'Верно, с подсказкой' : 'Верно, но медленно — ' + (ms / 1000).toFixed(1) + ' c') : it.t === 'type' ? '⚡ Быстро и верно — ' + (ms / 1000).toFixed(1) + ' c' : 'Верно';
-      html = '<div class="fb ' + (slow || res.typo ? 'slow' : 'ok') + '">' + head + '<small>' + h(right) + '</small></div>' + why;
+      html = '<div class="fb ' + (slow || res.typo ? 'slow' : 'ok') + '">' + head + badge + '<small>' + h(right) + '</small></div>' + why;
     } else {
       html = '<div class="fb bad">Не совсем' + (res.marked ? '<small>Твой ответ: ' + res.marked + '</small>' : '') + '<small>Правильно: <b>' + h(right) + '</b></small></div>' +
         (why ? '<p class="muted small whyh">Почему:</p>' + why : '') +
@@ -386,8 +568,9 @@
     }
     it.ok = ok;
     fb.innerHTML = html + '<button class="btn" data-act="next">Дальше</button>';
-    speak(it.t === 'col' ? it.col.en : it.ex.en);
-    if (ok && !res.typo && !slow) { var s = session; auto = setTimeout(function () { if (session === s && s.queue[0] === it) next(); }, 1500); }
+    addXP(gain);
+    speak(it.t === 'col' ? it.col.en : it.t === 'choice' ? it.w.w : it.ex.en);
+    if (ok && !res.typo && !slow) { var s = session; auto = setTimeout(function () { if (session === s && s.queue[0] === it) next(); }, it.t === 'choice' ? 900 : 1500); }
     else { try { fb.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
   }
 
@@ -412,40 +595,172 @@
         else setBox(w.id, s.slow[w.id] ? b : b + 1);
       });
     }
-    var today = dayKey(Date.now());
-    if (state.streak.last !== today) {
-      state.streak.n = state.streak.last === dayKey(Date.now() - DAY) ? state.streak.n + 1 : 1;
-      state.streak.last = today;
-    }
-    save();
-    var back = s.back; session = null;
-    app.innerHTML = '<div class="stage"><div class="big">Готово</div><p>Слов в сессии: <b>' + s.words.length + '</b>. С ошибками: <b>' + errs + '</b>.</p>' +
+    markActive();
+    var bonus = errs ? 0 : 20; // бонус за сессию без ошибок
+    session = null; addXP(bonus);
+    save(); checkAch(); beep('win'); confetti();
+    var back = s.back;
+    app.innerHTML = '<div class="stage"><div class="big">' + (errs ? 'Готово 👏' : 'Идеально! 🎉') + '</div>' +
+      '<div class="stats"><div class="stat"><b>+' + ((s.xp || 0) + bonus) + '</b><span>XP за сессию</span></div><div class="stat"><b>' + s.words.length + '</b><span>слов</span></div><div class="stat"><b>' + errs + '</b><span>с ошибками</span></div></div>' +
+      (bonus ? '<p class="muted small">+' + bonus + ' XP бонус за сессию без единой ошибки.</p>' : '') +
       (s.kind === 'learn' ? '<p class="muted">Эти слова вернутся завтра, потом через 3, 7, 16, 35 и 90 дней.</p>' : '') +
       (s.kind === 'review' ? '<p class="muted">Быстрые верные ответы отодвигают слово дальше, ошибки возвращают его на завтра.</p>' : '') +
       '</div><a class="btn" href="#' + back + '" data-act="leave">Продолжить</a>';
   }
 
+  /* ---------- игры ---------- */
+  function levelWords(lv) {
+    var ls = EW.index.filter(function (l) { return l.level === lv; });
+    return Promise.all(ls.map(function (l) { return loadLesson(l.id).catch(function () { return []; }); }))
+      .then(function (a) { return [].concat.apply([], a); });
+  }
+  function stopAll() { session = null; game = null; clearInterval(timer); clearTimeout(auto); }
+  function gameOver(title, statsHtml, extra, again) {
+    clearInterval(timer);
+    state.stats.games++; markActive(); save(); checkAch(); beep('win'); confetti();
+    app.innerHTML = '<div class="stage center"><div class="big">' + title + '</div><div class="stats">' + statsHtml + '</div>' + (extra || '') + '</div>' +
+      '<button class="btn" data-act="game" data-g="' + again + '">Ещё раз</button><a class="btn ghost" href="#home">На главную</a>';
+  }
+
+  // Найди пару: 6 слов, соединить английское и перевод на время
+  function startMatch() {
+    stopAll(); app.innerHTML = '<p class="muted">Загрузка…</p>';
+    var lv = state.lvl;
+    levelWords(lv).then(function (all) {
+      var known = all.filter(function (w) { return box(w.id); });
+      var src = uniqRu(known.length >= 6 ? known : all);
+      if (src.length < 4) { app.innerHTML = '<p>Для игры пока мало слов.</p><a class="btn ghost" href="#home">Назад</a>'; return; }
+      var ws = shuffle(src).slice(0, 6), idx = ws.map(function (w, i) { return i; });
+      game = { kind: 'match', ws: ws, n: 0, miss: 0, sel: null, lock: false, t0: Date.now() };
+      var tile = function (side, i, text) { return '<button class="tile' + (side === 'en' ? ' en' : '') + '" data-m="' + side + ':' + i + '">' + h(text) + '</button>'; };
+      app.innerHTML = '<div class="gamehead"><b>🧩 Найди пару · ' + h(lv) + '</b><span id="clock" class="muted">0.0 c</span></div>' +
+        '<p class="muted small">Нажми на английское слово, потом на его перевод.' + (known.length >= 6 ? ' Слова — из тех, что ты уже учишь.' : '') + '</p>' +
+        '<div class="match"><div class="col">' + shuffle(idx).map(function (i) { return tile('en', i, ws[i].w); }).join('') + '</div>' +
+        '<div class="col">' + shuffle(idx).map(function (i) { return tile('ru', i, ws[i].ru); }).join('') + '</div></div>' +
+        '<button class="link" data-act="quit">Закончить</button>';
+      var g = game;
+      timer = setInterval(function () { var c = document.getElementById('clock'); if (c && game === g) c.textContent = ((Date.now() - g.t0) / 1000).toFixed(1) + ' c'; }, 100);
+    });
+  }
+  function matchClick(t) {
+    var g = game, p = t.dataset.m.split(':'), side = p[0], i = +p[1];
+    if (g.lock || t.classList.contains('gone')) return;
+    if (side === 'en') speak(g.ws[i].w);
+    if (!g.sel || g.sel.side === side) {
+      if (g.sel) g.sel.el.classList.remove('sel');
+      g.sel = { side: side, i: i, el: t }; t.classList.add('sel'); return;
+    }
+    var a = g.sel.el; g.sel = null; a.classList.remove('sel');
+    if (+a.dataset.m.split(':')[1] === i) {
+      a.classList.add('gone'); t.classList.add('gone'); beep('ok'); g.n++;
+      if (g.n === g.ws.length) setTimeout(endMatch, 350);
+    } else {
+      g.miss++; g.lock = true; beep('bad');
+      a.classList.add('shake'); t.classList.add('shake');
+      setTimeout(function () { a.classList.remove('shake'); t.classList.remove('shake'); g.lock = false; }, 450);
+    }
+  }
+  function endMatch() {
+    var g = game; if (!g) return;
+    var sec = +((Date.now() - g.t0) / 1000).toFixed(1), rec = !state.best.match || sec < state.best.match;
+    if (rec) state.best.match = sec;
+    var xp = Math.max(10, 40 - g.miss * 4 - Math.floor(sec / 10) * 2);
+    game = null; addXP(xp);
+    gameOver(rec ? 'Новый рекорд! 🏆' : 'Все пары найдены!',
+      '<div class="stat"><b>' + sec + ' c</b><span>время</span></div><div class="stat"><b>' + g.miss + '</b><span>промахов</span></div><div class="stat"><b>+' + xp + '</b><span>XP</span></div>',
+      '<p class="muted">Рекорд: ' + state.best.match + ' c</p>' + '<div class="review">' + g.ws.map(function (w) { return '<span><b>' + h(w.w) + '</b> — ' + h(w.ru) + '</span>'; }).join('') + '</div>', 'match');
+  }
+
+  // Блиц: 60 секунд, выбрать перевод; ошибка отнимает 3 секунды
+  function startBlitz() {
+    stopAll(); app.innerHTML = '<p class="muted">Загрузка…</p>';
+    var lv = state.lvl;
+    levelWords(lv).then(function (all) {
+      var pool = uniqRu(all);
+      if (pool.length < 4) { app.innerHTML = '<p>Для игры пока мало слов.</p><a class="btn ghost" href="#home">Назад</a>'; return; }
+      game = { kind: 'blitz', lv: lv, pool: pool, score: 0, combo: 0, best: 0, end: Date.now() + 60000, wrong: [], lock: false, w: null };
+      blitzQ();
+      var g = game;
+      timer = setInterval(function () {
+        if (game !== g) return;
+        var left = Math.max(0, g.end - Date.now()), b = document.getElementById('tbar'), c = document.getElementById('clock');
+        if (b) { b.style.width = (left / 600) + '%'; b.parentNode.classList.toggle('low', left < 10000); }
+        if (c) c.textContent = Math.ceil(left / 1000) + ' c';
+        if (!left) endBlitz();
+      }, 100);
+    });
+  }
+  function blitzQ() {
+    var g = game, w;
+    do { w = pick(g.pool); } while (g.pool.length > 1 && w === g.w);
+    g.w = w; g.opts = choiceOpts(w, g.pool); g.lock = false;
+    var left = Math.max(0, g.end - Date.now());
+    app.innerHTML = '<div class="gamehead"><b>⚡ Блиц · ' + h(g.lv) + '</b><span><span id="clock" class="muted">' + Math.ceil(left / 1000) + ' c</span> · очки <b>' + g.score + '</b></span></div>' +
+      '<div class="bar timer"><i id="tbar" style="width:' + (left / 600) + '%"></i></div>' +
+      '<div class="stage"><div class="flex center-row"><div class="big">' + h(w.w) + '</div>' + sayBtn(w.w) + '</div>' +
+      '<div class="opts">' + g.opts.map(function (o, i) { return '<button class="opt" data-bo="' + i + '"><kbd>' + (i + 1) + '</kbd>' + h(o) + '</button>'; }).join('') + '</div>' +
+      '<p class="center combo-line">' + (g.combo >= 3 ? '<span class="combo">🔥 ×' + g.combo + '</span>' : '&nbsp;') + '</p></div>' +
+      '<button class="link" data-act="quit">Закончить</button>';
+  }
+  function blitzClick(t) {
+    var g = game; if (g.lock) return;
+    var i = +t.dataset.bo, ok = g.opts[i] === g.w.ru;
+    g.lock = true;
+    if (ok) {
+      g.score++; g.combo++; if (g.combo > g.best) g.best = g.combo;
+      t.classList.add('ok'); beep('ok');
+      setTimeout(function () { if (game === g) blitzQ(); }, 220);
+    } else {
+      g.combo = 0; g.end -= 3000; g.wrong.push(g.w); beep('bad');
+      t.classList.add('bad');
+      app.querySelectorAll('[data-bo]').forEach(function (b) { if (g.opts[+b.dataset.bo] === g.w.ru) b.classList.add('ok'); });
+      setTimeout(function () { if (game === g) blitzQ(); }, 900);
+    }
+  }
+  function endBlitz() {
+    var g = game; if (!g) return;
+    var rec = g.score > (state.best.blitz || 0);
+    if (rec) state.best.blitz = g.score;
+    if (g.best > state.stats.combo) state.stats.combo = g.best;
+    var xp = g.score * 3 + (rec && g.score ? 10 : 0);
+    game = null; addXP(xp);
+    var seen = {}, wrong = g.wrong.filter(function (w) { if (seen[w.id]) return false; seen[w.id] = 1; return true; });
+    gameOver(rec && g.score ? 'Новый рекорд! 🏆' : 'Время вышло!',
+      '<div class="stat"><b>' + g.score + '</b><span>верных</span></div><div class="stat"><b>' + g.best + '</b><span>лучшее комбо</span></div><div class="stat"><b>+' + xp + '</b><span>XP</span></div>',
+      '<p class="muted">Рекорд: ' + (state.best.blitz || 0) + '</p>' +
+      (wrong.length ? '<p class="small"><b>Ошибки — повтори:</b></p><div class="review">' + wrong.map(function (w) { return '<span><b>' + h(w.w) + '</b> — ' + h(w.ru) + '</span>'; }).join('') + '</div>' : '<p class="fb ok">Ни одной ошибки!</p>'), 'blitz');
+  }
+
   /* ---------- события ---------- */
   document.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-say],[data-act],[data-pick],[data-unpick]'); if (!t) return;
+    var t = e.target.closest('[data-say],[data-act],[data-pick],[data-unpick],[data-opt],[data-m],[data-bo],[data-lvl]'); if (!t) return;
     if (t.dataset.say) { e.preventDefault(); return speak(t.dataset.say); }
+    if (t.dataset.lvl) { state.lvl = t.dataset.lvl; save(); if (t.dataset.go) location.hash = '#home'; else home(); return; }
+    if (t.dataset.m && game && game.kind === 'match') return matchClick(t);
+    if (t.dataset.bo && game && game.kind === 'blitz') return blitzClick(t);
     var it = session && session.queue[0];
     if (t.dataset.pick && it && !session.answered) { it.pick.push(+t.dataset.pick); return drawBuild(); }
     if (t.dataset.unpick && it && !session.answered) { it.pick.splice(+t.dataset.unpick, 1); return drawBuild(); }
+    if (t.dataset.opt && it && it.t === 'choice' && !session.answered) {
+      var oi = +t.dataset.opt, okc = it.opts[oi] === it.w.ru;
+      app.querySelectorAll('[data-opt]').forEach(function (b) { var j = +b.dataset.opt; b.disabled = true; if (it.opts[j] === it.w.ru) b.classList.add('ok'); else if (j === oi) b.classList.add('bad'); });
+      return answer({ ok: okc, notes: okc ? [] : ['«' + it.w.w + '» — это «' + it.w.ru + '», а «' + it.opts[oi] + '» — другое слово.'] }, it.w.w + ' — ' + it.w.ru);
+    }
     var v;
     switch (t.dataset.act) {
       case 'learn': return startLearn(t.dataset.id);
       case 'practice': return startPractice(t.dataset.id);
       case 'review': return startReview();
       case 'next': return next();
-      case 'quit': session = null; clearInterval(timer); clearTimeout(auto); return route();
-      case 'leave': session = null; return route();
+      case 'quit': stopAll(); return route();
+      case 'game': return t.dataset.g === 'match' ? startMatch() : startBlitz();
+      case 'leave': stopAll(); return route();
       case 'flip':
         document.getElementById('back').innerHTML = '<p class="prompt">' + h(it.w.ru) + '</p><div class="ex">' + exHtml(it.ex.en, it.ex.ru) + '</div>' +
           '<div class="row"><button class="btn ghost" data-act="forgot">Не помню</button><button class="btn" data-act="knew">Помню</button></div>';
         return speak(it.w.w);
-      case 'forgot': it.ok = false; return next();
-      case 'knew': it.ok = true; return next();
+      case 'forgot': it.ok = false; session.combo = 0; return next();
+      case 'knew': it.ok = true; session.combo++; beep('ok'); addXP(5); return next();
       case 'hint':
         session.hinted = true;
         document.getElementById('hint').textContent = it.ex.en.split(' ').map(function (w) { return w.charAt(0) + w.slice(1).replace(/[A-Za-z]/g, '·'); }).join(' ');
@@ -465,15 +780,19 @@
       case 'checkbuild': v = check(it.pick.map(function (i) { return it.toks[i]; }).join(' '), it.ex); return answer(v, it.ex.en);
       case 'override': it.ok = true; t.textContent = 'Засчитано'; t.disabled = true; return;
       case 'import':
-        try { var d = JSON.parse(document.getElementById('dump').value); if (!d.words) throw 0; state = d; save(); document.getElementById('msg').textContent = 'Прогресс загружен.'; }
+        try { var d = JSON.parse(document.getElementById('dump').value); if (!d.words) throw 0; state = fix(d); save(); document.getElementById('msg').textContent = 'Прогресс загружен.'; }
         catch (x) { document.getElementById('msg').textContent = 'Не получилось прочитать текст.'; }
         return;
       case 'reset':
-        if (t.dataset.sure) { state = { words: {}, streak: { last: '', n: 0 }, rate: state.rate }; save(); return prefs(); }
+        if (t.dataset.sure) { state = fix({ rate: state.rate, sound: state.sound, goal: state.goal }); save(); return prefs(); }
         t.dataset.sure = 1; t.textContent = 'Нажми ещё раз, чтобы стереть всё'; return;
     }
   });
   document.addEventListener('keydown', function (e) {
+    if (/^[1-4]$/.test(e.key) && !/INPUT|TEXTAREA|SELECT/.test((e.target.tagName || ''))) {
+      var k = +e.key - 1, ob = game && game.kind === 'blitz' ? app.querySelector('[data-bo="' + k + '"]') : session ? app.querySelector('[data-opt="' + k + '"]') : null;
+      if (ob && !ob.disabled) { e.preventDefault(); return ob.click(); }
+    }
     if (e.key !== 'Enter' || !session) return;
     var b = app.querySelector('[data-act="next"]') || app.querySelector('[data-act="check"]') || app.querySelector('[data-act="checkbuild"]') || app.querySelector('[data-act="flip"]');
     if (b && !b.disabled) { e.preventDefault(); b.click(); }
@@ -481,18 +800,27 @@
   document.addEventListener('input', function (e) {
     if (e.target.id === 'rate') { state.rate = +e.target.value; document.getElementById('rv').textContent = state.rate; save(); }
   });
+  document.addEventListener('change', function (e) {
+    if (e.target.id === 'goal') { state.goal = +e.target.value; save(); }
+    if (e.target.id === 'sound') { state.sound = e.target.checked; save(); if (state.sound) beep('ok'); }
+  });
 
   function route() {
-    if (session) return;
+    if (session || game) return;
     var p = location.hash.slice(1);
     if (p.indexOf('lesson-') === 0) lessonView(p.slice(7));
     else if (p === 'prefs') prefs();
+    else if (p === 'stats') statsView();
+    else if (p === 'game-match') startMatch();
+    else if (p === 'game-blitz') startBlitz();
     else home();
+    document.querySelectorAll('nav a').forEach(function (a) { a.classList.toggle('on', a.getAttribute('href') === '#' + (p || 'home')); });
     window.scrollTo(0, 0);
   }
-  window.addEventListener('hashchange', function () { session = null; clearInterval(timer); clearTimeout(auto); route(); });
+  window.addEventListener('hashchange', function () { stopAll(); route(); });
   window.addEventListener('DOMContentLoaded', function () {
     app = document.getElementById('app'); route();
+    setTimeout(checkAch, 600);
     // словарь для объяснений: тихо подгружаем уроки по одному
     EW.index.reduce(function (p, l) { return p.then(function () { return loadLesson(l.id).catch(function () {}); }); }, Promise.resolve());
   });
